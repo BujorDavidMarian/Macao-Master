@@ -1,0 +1,73 @@
+// MacaoMasterGameModeBase.h
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/GameModeBase.h"
+#include "MacaoTypes/MacaoTypes.h" 
+#include "MacaoMasterGameModeBase.generated.h"
+
+
+UCLASS()
+class MACAOMASTER_API AMacaoMasterGameModeBase : public AGameModeBase
+{
+    GENERATED_BODY()
+
+public:
+
+    virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
+
+    int32 NextSeatIndex = 0;
+
+    AMacaoMasterGameModeBase();
+
+    virtual void BeginPlay() override;
+
+    virtual void PostLogin(APlayerController* NewPlayer) override;
+
+    UFUNCTION(BlueprintCallable, Category = "Macao | GameFlow")
+    void DealInitialCards();
+
+    void ProcessCardPlay(APlayerController* RequestingPlayer, const TArray<int32>& CardIndices);
+
+    void ProcessDrawCard(APlayerController* RequestingPlayer);
+
+    void FinalizeSevenTurn(ECardSuit ChosenSuit);
+
+protected:
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Macao Rules")
+    int32 PlayersToWaitFor = 2;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Macao | Deck")
+    TArray<FMacaoCardData> DrawPile;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Macao | Deck")
+    TArray<FMacaoCardData> DiscardPile;
+
+    void InitializeDeck();
+    void ShuffleDeck();
+
+    void DebugPrintDeck();
+
+    bool bGameHasStarted;
+
+    FTimerHandle TimerHandle_StartGame;
+
+    void StartGameDelayed();
+
+    void AdvanceTurn();
+
+    void CheckGameEndCondition();
+
+    void RestartGame();
+
+    UFUNCTION()
+    void OnPlayerFinishedCards(AMacaoPlayerState* WinnerPS);
+
+protected:
+
+    UPROPERTY(EditDefaultsOnly, Category = "Macao Setup")
+    TSubclassOf<AActor> MonitorBlueprintClass;
+
+};
