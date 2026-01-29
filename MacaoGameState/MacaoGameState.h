@@ -15,6 +15,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCardUpdateSignature, FMacaoCardDa
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnGameLogReceived, FString, Message);
 
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnMacaoStateChanged);
+
 
 UCLASS()
 class MACAOMASTER_API AMacaoGameState : public AGameStateBase
@@ -26,7 +28,8 @@ public:
 
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-    // --- DATA ---
+    UPROPERTY(BlueprintAssignable, Category = "Macao Events")
+    FOnMacaoStateChanged OnGameStateUpdated;
 
     UPROPERTY(ReplicatedUsing = OnRep_TopCard, BlueprintReadOnly, Category = "Macao Game")
     FMacaoCardData TopPileCard;
@@ -37,19 +40,26 @@ public:
     UPROPERTY(Replicated, BlueprintReadOnly, Category = "Macao Game")
     APlayerState* ActivePlayerState;
 
-    UPROPERTY(Replicated, BlueprintReadOnly, Category = "Macao Game")
+    UPROPERTY(ReplicatedUsing = OnRep_ForcedSuit, BlueprintReadOnly, Category = "Macao Game")
     ECardSuit ForcedSuit = ECardSuit::None;
 
     UPROPERTY(Replicated, BlueprintReadOnly, Category = "Macao Game")
     EMacaoGameState CurrentGameMode = EMacaoGameState::Normal;
     
-    UPROPERTY(Replicated, BlueprintReadOnly, Category = "Macao Game")
+    UPROPERTY(ReplicatedUsing = OnRep_AttackStack, BlueprintReadOnly, Category = "Macao Game")
     int32 CurrentAttackStack;
 
     UPROPERTY(Replicated, BlueprintReadOnly, Category = "Macao Game")
     FMacaoCardData CardUnderMonk;
 
-    // --- NOTIFICARI UI ---
+    UFUNCTION()
+    void OnRep_ForcedSuit();
+
+    UFUNCTION()
+    void OnRep_AttackStack();
+
+    UFUNCTION(BlueprintCallable)
+    void ForceUpdateUI();
 
     UFUNCTION(BlueprintImplementableEvent, Category = "Macao Events")
     void OnTableCardChanged(FMacaoCardData NewCard);

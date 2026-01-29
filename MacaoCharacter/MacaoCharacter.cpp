@@ -3,6 +3,7 @@
 
 #include "MacaoMaster/MacaoCharacter/MacaoCharacter.h"
 #include "MacaoMaster/MacaoDeckTheme/MacaoDeckTheme.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "MacaoMaster/MacaoPlayerState/MacaoPlayerState.h"
 #include "MacaoMaster/MacaoCardActor/MacaoCardActor.h"
 #include "Kismet/KismetMathLibrary.h"
@@ -217,4 +218,56 @@ bool AMacaoCharacter::IsCardVisuallyUp(int32 CardIndex)
         }
     }
     return false; 
+}
+
+void AMacaoCharacter::Multicast_Die_Implementation()
+{
+    GetCharacterMovement()->DisableMovement();
+    GetCharacterMovement()->StopMovementImmediately();
+
+    GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+    if (GetMesh())
+    {
+        GetMesh()->SetCollisionProfileName(TEXT("Ragdoll"));
+        GetMesh()->SetSimulatePhysics(true);
+
+        GetMesh()->AddImpulse(GetActorForwardVector() * -500.0f, NAME_None, true);
+    }
+
+    DetachFromControllerPendingDestroy();
+}
+
+void AMacaoCharacter::ClearVisualHand()
+{
+    for (AMacaoCardActor* CardActor : SpawnedCards)
+    {
+        if (CardActor && IsValid(CardActor))
+        {
+            CardActor->Destroy();
+        }
+    }
+    SpawnedCards.Empty();
+}
+
+void AMacaoCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    Super::EndPlay(EndPlayReason);
+
+    for (AMacaoCardActor* Card : SpawnedCards)
+    {
+        if (Card && IsValid(Card))
+        {
+            Card->Destroy();
+        }
+    }
+    SpawnedCards.Empty();
+}
+
+void AMacaoCharacter::ResetAllCardsDown()
+{
+    for (int32 i = 0; i < SpawnedCards.Num(); i++)
+    {
+        PredictCardLift(i, false);
+    }
 }

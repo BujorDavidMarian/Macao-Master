@@ -50,3 +50,27 @@ void AMacaoGameState::Multicast_AddLog_Implementation(const FString& LogMessage)
     }
 }
 
+void AMacaoGameState::OnRep_ForcedSuit()
+{
+    if (OnGameStateUpdated.IsBound())
+    {
+        OnGameStateUpdated.Broadcast();
+    }
+}
+
+void AMacaoGameState::OnRep_AttackStack()
+{
+    if (OnGameStateUpdated.IsBound())
+    {
+        OnGameStateUpdated.Broadcast();
+    }
+}
+
+void AMacaoGameState::ForceUpdateUI()
+{
+    if (OnGameStateUpdated.IsBound())
+    {
+        OnGameStateUpdated.Broadcast();
+    }
+}
+

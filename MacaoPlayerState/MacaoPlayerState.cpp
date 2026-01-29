@@ -22,6 +22,8 @@ void AMacaoPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 
     DOREPLIFETIME(AMacaoPlayerState, SeatIndex);
 
+    DOREPLIFETIME(AMacaoPlayerState, CurrentLives);
+
 }
 
 void AMacaoPlayerState::AddCardToHand(const FMacaoCardData& NewCard)
@@ -130,12 +132,31 @@ void AMacaoPlayerState::RemoveCardsByIndices(const TArray<int32>& Indices)
 
     if (Hand.Num() == 0)
     {
-        UE_LOG(LogTemp, Error, TEXT("PLAYER %s A TERMINAT CARTILE! Declansam alarma!"), *GetPlayerName());
+        UE_LOG(LogTemp, Error, TEXT("PLAYER %s A TERMINAT CARTILE!"), *GetPlayerName());
 
         if (OnPlayerFinishedHandDelegate.IsBound())
         {
             OnPlayerFinishedHandDelegate.Broadcast(this);
         }
+    }
+}
+
+void AMacaoPlayerState::OnRep_Lives()
+{
+    if (OnLivesChanged.IsBound())
+    {
+        OnLivesChanged.Broadcast(CurrentLives);
+    }
+}
+
+void AMacaoPlayerState::DeductLife()
+{
+    if (HasAuthority())
+    {
+        CurrentLives--;
+        if (CurrentLives < 0) CurrentLives = 0;
+
+        OnRep_Lives(); 
     }
 }
 

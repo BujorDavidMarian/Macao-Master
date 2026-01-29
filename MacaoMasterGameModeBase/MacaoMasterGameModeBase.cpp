@@ -364,13 +364,28 @@ void AMacaoMasterGameModeBase::AdvanceTurn()
     if (MyGS->PlayerArray.IsValidIndex(MyGS->CurrentPlayerTurnIndex))
     {
         MyGS->ActivePlayerState = MyGS->PlayerArray[MyGS->CurrentPlayerTurnIndex];
+
+        AMacaoPlayerState* CurrentPS = Cast<AMacaoPlayerState>(MyGS->ActivePlayerState);
+
+        if (CurrentPS)
+        {
+            if (APlayerController* PC = Cast<APlayerController>(CurrentPS->GetOwner()))
+            {
+                if (AMacaoPlayerController* MacaoPC = Cast<AMacaoPlayerController>(PC))
+                {
+                    MacaoPC->Client_NotifyTurnStart();
+                }
+            }
+        }
     }
 
-    UE_LOG(LogTemp, Warning, TEXT(">>> Tura schimbata. Index: %d, Player: %s <<<"), MyGS->CurrentPlayerTurnIndex, *MyGS->ActivePlayerState->GetPlayerName());
+    if (MyGS->ActivePlayerState)
+    {
+        UE_LOG(LogTemp, Warning, TEXT(">>> Tura schimbata. Index: %d, Player: %s <<<"), MyGS->CurrentPlayerTurnIndex, *MyGS->ActivePlayerState->GetPlayerName());
 
-    FString Msg = FString::Printf(TEXT("It is %s's turn."), *MyGS->ActivePlayerState->GetPlayerName());
-
-    MyGS->Multicast_AddLog(Msg);
+        FString Msg = FString::Printf(TEXT("It is %s's turn."), *MyGS->ActivePlayerState->GetPlayerName());
+        MyGS->Multicast_AddLog(Msg);
+    }
 }
 
 void AMacaoMasterGameModeBase::ProcessCardPlay(APlayerController* RequestingPlayer, const TArray<int32>& CardIndices)
@@ -384,7 +399,16 @@ void AMacaoMasterGameModeBase::ProcessCardPlay(APlayerController* RequestingPlay
     TArray<int32> SortedIndices = CardIndices;
     SortedIndices.Sort([](const int32& A, const int32& B) { return A > B; });
 
-    if (!MyPS->Hand.IsValidIndex(SortedIndices.Last())) return;
+    //if (!MyPS->Hand.IsValidIndex(SortedIndices.Last())) return;
+
+    if (!MyPS->Hand.IsValidIndex(SortedIndices[0]))
+    {
+        UE_LOG(LogTemp, Error, TEXT("CHEAT/DESYNC: Player %s a incercat sa joace indexul %d dar are doar %d carti!"),
+            *MyPS->GetPlayerName(), SortedIndices[0], MyPS->Hand.Num());
+
+        if (AMacaoCharacter* Char = Cast<AMacaoCharacter>(RequestingPlayer->GetPawn())) Char->UpdateVisualHand();
+        return;
+    }
 
     // Identificam cartile cheie
     FMacaoCardData CardToPlay = MyPS->Hand[CardIndices[0]]; 
@@ -528,11 +552,17 @@ void AMacaoMasterGameModeBase::ProcessCardPlay(APlayerController* RequestingPlay
             AdvanceTurn();
         }
 
+        MyGS->ForceUpdateUI();
         AdvanceTurn(); // Normal
     }
     else
     {
         UE_LOG(LogTemp, Warning, TEXT("Mutare Invalida!"));
+
+        if (AMacaoPlayerController* MacaoPC = Cast<AMacaoPlayerController>(RequestingPlayer))
+        {
+            MacaoPC->Client_PunishInvalidMove();
+        }
     }
 }
 
@@ -605,6 +635,7 @@ void AMacaoMasterGameModeBase::ProcessDrawCard(APlayerController* RequestingPlay
 
             MyGS->CurrentGameMode = EMacaoGameState::Normal;
 
+            MyGS->ForceUpdateUI();
             AdvanceTurn();
         }
 
@@ -632,6 +663,8 @@ void AMacaoMasterGameModeBase::ProcessDrawCard(APlayerController* RequestingPlay
     if (MyGS->CurrentAttackStack > 0) MyGS->CurrentAttackStack = 0;
 
     if (AMacaoCharacter* Char = Cast<AMacaoCharacter>(RequestingPlayer->GetPawn())) Char->UpdateVisualHand();
+
+    MyGS->ForceUpdateUI();
     AdvanceTurn();
 }
 
@@ -668,6 +701,7 @@ void AMacaoMasterGameModeBase::FinalizeSevenTurn(ECardSuit ChosenSuit)
     FString Msg = FString::Printf(TEXT("Action: Color changed to %s!"), *SuitName);
     MyGS->Multicast_AddLog(Msg);
 
+    MyGS->ForceUpdateUI();
     AdvanceTurn();
 }
 
@@ -677,24 +711,62 @@ void AMacaoMasterGameModeBase::CheckGameEndCondition()
     if (!MyGS) return;
 
     int32 PlayersWithCards = 0;
-    FString LoserName = "Unknown";
+    AMacaoPlayerState* LoserPS = nullptr;
 
     for (APlayerState* PS : MyGS->PlayerArray)
     {
         AMacaoPlayerState* MacaoPS = Cast<AMacaoPlayerState>(PS);
-        if (MacaoPS && MacaoPS->Hand.Num() > 0)
+
+        if (MacaoPS && !MacaoPS->IsEliminated() && MacaoPS->Hand.Num() > 0)
         {
             PlayersWithCards++;
-            LoserName = MacaoPS->GetPlayerName(); 
+            LoserPS = MacaoPS; 
         }
     }
 
-    if (PlayersWithCards <= 1)
+    int32 TotalPlayers = MyGS->PlayerArray.Num();
+
+    if (TotalPlayers > 1 && PlayersWithCards <= 1)
     {
-        UE_LOG(LogTemp, Error, TEXT("!!! RUNDA GATA !!! Pierzatorul este: %s"), *LoserName);
+        BP_OnGameOver(LoserPS);
+    }
+
+    if (PlayersWithCards == 1 && LoserPS)
+    {
+        UE_LOG(LogTemp, Error, TEXT("!!! RUNDA GATA !!! Pierzatorul este: %s"), *LoserPS->GetPlayerName());
+
+        LoserPS->DeductLife();
+
+        FString Msg = FString::Printf(TEXT("%s lost a life! Lives remaining: %d"), *LoserPS->GetPlayerName(), LoserPS->CurrentLives);
+        MyGS->Multicast_AddLog(Msg);
+
+        if (LoserPS->IsEliminated())
+        {
+            UE_LOG(LogTemp, Error, TEXT("Jucator ELIMINAT DEFINITIV!"));
+
+            if (APlayerController* LoserPC = Cast<APlayerController>(LoserPS->GetOwner()))
+            {
+                if (AMacaoCharacter* LoserChar = Cast<AMacaoCharacter>(LoserPC->GetPawn()))
+                {
+                    LoserChar->ClearVisualHand();
+                    LoserChar->Destroy(); 
+                }
+
+                LoserPC->StartSpectatingOnly();
+
+                if (AMacaoPlayerController* MacaoPC = Cast<AMacaoPlayerController>(LoserPC))
+                {
+                    MacaoPC->Client_StartSpectating(); 
+                }
+            }
+        }
 
         FTimerHandle RestartHandle;
         GetWorldTimerManager().SetTimer(RestartHandle, this, &AMacaoMasterGameModeBase::RestartGame, 5.0f, false);
+    }
+    else if (PlayersWithCards == 0)
+    {
+        RestartGame();
     }
 }
 

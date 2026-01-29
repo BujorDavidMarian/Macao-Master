@@ -9,6 +9,8 @@
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnPlayerFinishedHand, AMacaoPlayerState*, WinnerPS);
 
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnPlayerLivesChanged, int32, NewLivesCount);
+
 UCLASS()
 class MACAOMASTER_API AMacaoPlayerState : public APlayerState
 {
@@ -49,6 +51,19 @@ public:
 
     UPROPERTY(ReplicatedUsing = OnRep_SelectedIndices, BlueprintReadOnly, Category = "Macao | Hand")
     TArray<int32> SelectedIndices;
+
+    UPROPERTY(BlueprintAssignable, Category = "Macao Events")
+    FOnPlayerLivesChanged OnLivesChanged;
+
+    UPROPERTY(ReplicatedUsing = OnRep_Lives, BlueprintReadOnly, Category = "Macao Status")
+    int32 CurrentLives = 3;
+
+    UFUNCTION()
+    void OnRep_Lives();
+
+    void DeductLife();
+
+    bool IsEliminated() const { return CurrentLives <= 0; }
 
     UFUNCTION()
     void OnRep_SelectedIndices();

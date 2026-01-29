@@ -23,8 +23,11 @@ public:
 
     bool IsMyTurn() const;
 
-    UPROPERTY(BlueprintReadWrite, Category = "Selection")
-    TArray<int32> LocalSelectedIndices;
+    UFUNCTION(Client, Reliable)
+    void Client_PunishInvalidMove();
+
+    UFUNCTION(Client, Reliable)
+    void Client_NotifyTurnStart();
 
 
 protected:
@@ -34,6 +37,10 @@ protected:
     virtual void OnPossess(APawn* aPawn) override;
 
     virtual void PlayerTick(float DeltaTime) override;
+
+    bool bIsLookingAtError = false;
+
+    void StopPunishment();
 
     UPROPERTY(EditDefaultsOnly, Category = "Input")
     class UInputMappingContext* DefaultMappingContext;
@@ -148,4 +155,52 @@ public:
 
     UPROPERTY(EditDefaultsOnly, Category = "Camera Limits")
     float MinPitchDegrees = -40.0f;
+
+protected:
+
+    UPROPERTY()
+    TArray<AActor*> SpectatorCameras;
+
+    int32 CurrentSpectatorIndex = 0;
+
+    void InitSpectatorCameras();
+
+public:
+
+    UFUNCTION(Client, Reliable)
+    void Client_StartSpectating();
+
+    void Input_SpectateNext();
+    void Input_SpectatePrev();
+
+public:
+    // --- CHEAT COMMANDS (Console) ---
+
+    // Comanda: "lose" -> Scade o viata instant
+    UFUNCTION(Exec)
+    void Cheat_Lose();
+
+    // Comanda: "give <Rank> <Suit>" -> Iti da o carte anume (ex: 7 de Inima)
+    // Rank: 2-14 (11=Valet, 12=Dama, 13=Popa, 14=As)
+    // Suit: 1=Hearts, 2=Diamonds, 3=Clubs, 4=Spades
+    UFUNCTION(Exec)
+    void Cheat_Give(int32 Rank, int32 Suit);
+
+    // Comanda: "draw <Count>" -> Trage X carti din pachet
+    UFUNCTION(Exec)
+    void Cheat_Draw(int32 Count);
+
+protected:
+    // --- SERVER IMPLEMENTATION (RPCs) ---
+
+    UFUNCTION(Server, Reliable, WithValidation)
+    void Server_Cheat_Lose();
+
+    UFUNCTION(Server, Reliable, WithValidation)
+    void Server_Cheat_Give(int32 Rank, int32 Suit);
+
+    UFUNCTION(Server, Reliable, WithValidation)
+    void Server_Cheat_Draw(int32 Count);
+
+
 };

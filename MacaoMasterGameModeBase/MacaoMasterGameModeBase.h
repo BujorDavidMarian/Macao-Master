@@ -34,6 +34,11 @@ public:
 
     void FinalizeSevenTurn(ECardSuit ChosenSuit);
 
+    void CheckGameEndCondition();
+
+    UFUNCTION(BlueprintImplementableEvent, Category = "Macao Events")
+    void BP_OnGameOver(AMacaoPlayerState* WinnerPS);
+
 protected:
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Macao Rules")
@@ -58,7 +63,7 @@ protected:
 
     void AdvanceTurn();
 
-    void CheckGameEndCondition();
+    //void CheckGameEndCondition();
 
     void RestartGame();
 

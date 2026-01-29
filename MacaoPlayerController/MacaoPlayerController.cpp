@@ -106,6 +106,78 @@ void AMacaoPlayerController::Tick(float DeltaTime)
             SetIgnoreMoveInput(false);
         }
     }
+
+    if (bIsLookingAtError)
+    {
+        FRotator CurrentRot = GetControlRotation();
+
+        FRotator NewRot = FMath::RInterpTo(CurrentRot, TargetLookRotation, DeltaTime, 15.0f);
+        SetControlRotation(NewRot);
+
+        BaseYaw = NewRot.Yaw;
+    }
+}
+
+void AMacaoPlayerController::Client_NotifyTurnStart_Implementation()
+{
+    CurrentHoverIndex = 0;
+
+    LocalSelectedIndices.Empty();
+
+    bIsInputLocked = false;
+
+    if (AMacaoCharacter* MyChar = Cast<AMacaoCharacter>(GetPawn()))
+    {
+        MyChar->ResetAllCardsDown();
+
+        MyChar->UpdateLocalHighlight(CurrentHoverIndex);
+    }
+
+    UE_LOG(LogTemp, Warning, TEXT("NotifyTurnStart"));
+}
+
+void AMacaoPlayerController::Client_PunishInvalidMove_Implementation()
+{
+    if (bIsChoosingSuit || bIsRotatingToDealer || bIsLookingAtError) return;
+
+    TArray<AActor*> FoundMonitors;
+    UGameplayStatics::GetAllActorsWithTag(GetWorld(), FName("Screen"), FoundMonitors);
+
+    if (FoundMonitors.Num() > 0)
+    {
+        AActor* MonitorActor = FoundMonitors[0];
+
+        OriginalRotation = GetControlRotation();
+
+        FVector CameraPos = PlayerCameraManager->GetCameraLocation();
+        FVector MonitorPos = MonitorActor->GetActorLocation();
+
+        TargetLookRotation = UKismetMathLibrary::FindLookAtRotation(CameraPos, MonitorPos);
+
+        bIsLookingAtError = true;
+        bIsRotatingBack = false;
+
+        SetIgnoreLookInput(true);
+        SetIgnoreMoveInput(true);
+
+        FTimerHandle TimerHandle_Punish;
+        GetWorld()->GetTimerManager().SetTimer(TimerHandle_Punish, this, &AMacaoPlayerController::StopPunishment, 1.5f, false);
+
+        Client_NotifyTurnStart_Implementation();
+
+        UE_LOG(LogTemp, Warning, TEXT("Pedeapsa! Te uiti la monitor!"));
+    }
+    else
+    {
+        UE_LOG(LogTemp, Error, TEXT("Nu am gasit niciun actor cu tag-ul 'ErrorScreen' in nivel!"));
+    }
+}
+
+void AMacaoPlayerController::StopPunishment()
+{
+    bIsLookingAtError = false;
+
+    bIsRotatingBack = true;
 }
 
 bool AMacaoPlayerController::IsMyTurn() const
@@ -192,6 +264,8 @@ void AMacaoPlayerController::Input_Peek_Released()
 
 void AMacaoPlayerController::Input_Look(const FInputActionValue& Value)
 {
+    AMacaoPlayerState* PS = GetPlayerState<AMacaoPlayerState>();
+    if (PS && PS->IsEliminated()) return;
     if (bIsRotatingToDealer || bIsRotatingBack) return;
     if (IsLookInputIgnored()) return;
 
@@ -265,24 +339,42 @@ bool AMacaoPlayerController::Server_RequestDrawCard_Validate() { return true; }
 
 void AMacaoPlayerController::Input_NavigateHand(const FInputActionValue& Value)
 {
+    // 1. Extragem directia (Aici exista Value!)
+    float Direction = Value.Get<float>();
+
+    AMacaoPlayerState* PS = GetPlayerState<AMacaoPlayerState>();
+
+    // --- LOGICA SPECTATOR (JUCATOR MORT) ---
+    // Aici folosim tastele A/D ca sa schimbam camera
+    if (PS && PS->IsEliminated())
+    {
+        if (FMath::IsNearlyZero(Direction)) return;
+
+        static float LastSwitchTime = 0.0f;
+        double CurrentTime = GetWorld()->GetTimeSeconds();
+
+        // Cooldown de 0.3s
+        if (CurrentTime - LastSwitchTime > 0.3f)
+        {
+            if (Direction > 0) Input_SpectateNext(); // Dreapta
+            else Input_SpectatePrev();               // Stanga
+
+            LastSwitchTime = CurrentTime;
+        }
+        return; // STOP: Nu executam navigarea mainii
+    }
+    // ---------------------------------------
+
+
+    // --- LOGICA NORMALA (JUCATOR VIU) ---
     if (!IsMyTurn()) return;
 
     double CurrentTime = GetWorld()->GetTimeSeconds();
-
-    if (CurrentTime - LastNavigationTime < NavigationCooldown)
-    {
-        return;
-    }
+    if (CurrentTime - LastNavigationTime < NavigationCooldown) return;
 
     LastNavigationTime = CurrentTime;
 
-    float Direction = Value.Get<float>();
-
-    //UE_LOG(LogTemp, Error, TEXT("INPUT PRIMIT: Directia este %f"), Direction);
-
     if (FMath::IsNearlyZero(Direction)) return;
-
-    AMacaoPlayerState* PS = GetPlayerState<AMacaoPlayerState>();
     if (!PS || PS->Hand.Num() == 0) return;
 
     if (Direction > 0) CurrentHoverIndex++;
@@ -297,20 +389,28 @@ void AMacaoPlayerController::Input_NavigateHand(const FInputActionValue& Value)
     }
 }
 
-
 void AMacaoPlayerController::Input_SelectCard()
 {
-    if (bIsInputLocked) return;
+    AMacaoPlayerState* PS = GetPlayerState<AMacaoPlayerState>();
+    if (PS && PS->IsEliminated()) return;
 
+    if (bIsInputLocked) return;
     if (!IsMyTurn()) return;
 
-    AMacaoPlayerState* PS = GetPlayerState<AMacaoPlayerState>();
     AMacaoCharacter* MyChar = Cast<AMacaoCharacter>(GetPawn());
-
     if (!PS || !MyChar) return;
 
-    bool bIsVisuallyUp = MyChar->IsCardVisuallyUp(CurrentHoverIndex);
+    if (PS->Hand.Num() > 0)
+    {
+        CurrentHoverIndex = FMath::Clamp(CurrentHoverIndex, 0, PS->Hand.Num() - 1);
+    }
+    else
+    {
+        CurrentHoverIndex = 0;
+        return;
+    }
 
+    bool bIsVisuallyUp = MyChar->IsCardVisuallyUp(CurrentHoverIndex);
     bool bNewState = !bIsVisuallyUp;
 
     MyChar->PredictCardLift(CurrentHoverIndex, bNewState);
@@ -329,13 +429,8 @@ void AMacaoPlayerController::Input_SelectCard()
 
     bIsInputLocked = true;
     FTimerHandle UnlockTimer;
-
-    GetWorld()->GetTimerManager().SetTimer(UnlockTimer, [this]()
-        {
-            bIsInputLocked = false;
-        }, 0.15f, false);
+    GetWorld()->GetTimerManager().SetTimer(UnlockTimer, [this]() { bIsInputLocked = false; }, 0.15f, false);
 }
-
 bool AMacaoPlayerController::Server_RequestToggleSelection_Validate(int32 CardIndex)
 {
     return true; 
@@ -361,13 +456,9 @@ void AMacaoPlayerController::Input_PlayCard()
         return; 
     }
 
-    AMacaoPlayerState* PS = GetPlayerState<AMacaoPlayerState>();
-    if (!PS) return;
-
-    if (PS->SelectedIndices.Num() > 0)
+    if (LocalSelectedIndices.Num() > 0)
     {
-        Server_RequestPlayCards(PS->SelectedIndices);
-
+        Server_RequestPlayCards(LocalSelectedIndices);
     }
     else
     {
@@ -454,4 +545,205 @@ void AMacaoPlayerController::Server_SendSuitChoice_Implementation(ECardSuit Chos
     }
 }
 bool AMacaoPlayerController::Server_SendSuitChoice_Validate(ECardSuit ChosenSuit) { return true; }
+
+
+void AMacaoPlayerController::InitSpectatorCameras()
+{
+    SpectatorCameras.Empty();
+
+    // DEBUG: Cautam manual sa vedem ce gasim
+    TArray<AActor*> AllActors;
+    UGameplayStatics::GetAllActorsOfClass(GetWorld(), AActor::StaticClass(), AllActors);
+
+    for (AActor* Actor : AllActors)
+    {
+        // Daca actorul are vreun tag, il afisam in consola
+        if (Actor->Tags.Num() > 0)
+        {
+            FString TagList = "";
+            for (const FName& Tag : Actor->Tags)
+            {
+                TagList += Tag.ToString() + " ";
+            }
+
+            // Afisam numele actorului si ce tag-uri are
+            // Cauta acest log in Output Log cand mori!
+            UE_LOG(LogTemp, Warning, TEXT("Actor Gasit: %s | Tags: %s"), *Actor->GetName(), *TagList);
+        }
+
+        // Verificarea noastra oficiala
+        if (Actor->ActorHasTag(FName("SpectatorCam")))
+        {
+            SpectatorCameras.Add(Actor);
+        }
+    }
+
+    // Sortarea ramane la fel
+    SpectatorCameras.Sort([](const AActor& A, const AActor& B) {
+        return A.GetName() < B.GetName();
+        });
+
+    if (SpectatorCameras.Num() == 0)
+    {
+        UE_LOG(LogTemp, Error, TEXT("Spectator Mode Init: Found no cameras! Verifica Output Log mai sus sa vezi ce tag-uri ai de fapt."));
+    }
+    else
+    {
+        UE_LOG(LogTemp, Warning, TEXT("Spectator Mode Init: Found %d cameras."), SpectatorCameras.Num());
+    }
+}
+
+void AMacaoPlayerController::Client_StartSpectating_Implementation()
+{
+    InitSpectatorCameras();
+
+    SetIgnoreLookInput(true);
+    bShowMouseCursor = false;
+    FInputModeGameOnly InputMode;
+    SetInputMode(InputMode);
+
+    FTimerHandle TimerHandle_ForceCam;
+    GetWorld()->GetTimerManager().SetTimer(TimerHandle_ForceCam, [this]()
+        {
+            if (SpectatorCameras.Num() > 0)
+            {
+                CurrentSpectatorIndex = 0;
+
+                SetViewTargetWithBlend(SpectatorCameras[0], 0.0f, VTBlend_Linear, 0.0f);
+
+                UE_LOG(LogTemp, Warning, TEXT("Spectator Camera Forced to Index 0"));
+            }
+        }, 0.2f, false);
+}
+
+void AMacaoPlayerController::Input_SpectateNext()
+{
+    if (SpectatorCameras.Num() == 0) return;
+
+    CurrentSpectatorIndex++;
+    if (CurrentSpectatorIndex >= SpectatorCameras.Num())
+    {
+        CurrentSpectatorIndex = 0;
+    }
+
+    SetViewTargetWithBlend(SpectatorCameras[CurrentSpectatorIndex], 0.0f, VTBlend_Linear, 0.0f);
+}
+
+void AMacaoPlayerController::Input_SpectatePrev()
+{
+    if (SpectatorCameras.Num() == 0) return;
+
+    CurrentSpectatorIndex--;
+    if (CurrentSpectatorIndex < 0)
+    {
+        CurrentSpectatorIndex = SpectatorCameras.Num() - 1;
+    }
+
+    SetViewTargetWithBlend(SpectatorCameras[CurrentSpectatorIndex], 0.0f, VTBlend_Linear, 0.0f);
+}
+
+// -------------------------------------------------------------------
+// CHEAT SYSTEM
+// -------------------------------------------------------------------
+
+void AMacaoPlayerController::Cheat_Lose()
+{
+    Server_Cheat_Lose();
+}
+
+void AMacaoPlayerController::Server_Cheat_Lose_Implementation()
+{
+    if (AMacaoPlayerState* PS = GetPlayerState<AMacaoPlayerState>())
+    {
+        // 1. Salvam cate vieti aveam inainte (pentru debug)
+        int32 OldLives = PS->CurrentLives;
+
+        // 2. Executam scaderea
+        PS->DeductLife();
+
+        // 3. Verificam cat a ramas
+        int32 NewLives = PS->CurrentLives;
+
+        // 4. LOG CLAR IN CONSOLA
+        if (OldLives != NewLives)
+        {
+            UE_LOG(LogTemp, Error, TEXT(">>> CHEAT SUCCESS: Life deducted! [ %d -> %d ] Lives Remaining. <<<"), OldLives, NewLives);
+        }
+        else
+        {
+            UE_LOG(LogTemp, Warning, TEXT(">>> CHEAT IGNORED: Player already has 0 lives (or logic failed). Lives: %d <<<"), NewLives);
+        }
+
+        // Fortam si verificarea de Game Over (optional, ca sa testezi eliminarea)
+        if (AMacaoMasterGameModeBase* GM = GetWorld()->GetAuthGameMode<AMacaoMasterGameModeBase>())
+        {
+            // Daca vrei sa testezi eliminarea completa, poti decomenta linia de mai jos:
+            GM->CheckGameEndCondition(); 
+        }
+    }
+}
+bool AMacaoPlayerController::Server_Cheat_Lose_Validate() { return true; }
+
+
+void AMacaoPlayerController::Cheat_Give(int32 Rank, int32 Suit)
+{
+    Server_Cheat_Give(Rank, Suit);
+}
+
+void AMacaoPlayerController::Server_Cheat_Give_Implementation(int32 Rank, int32 Suit)
+{
+    if (AMacaoPlayerState* PS = GetPlayerState<AMacaoPlayerState>())
+    {
+        // Convertim int la Enum
+        ECardRank TargetRank = (ECardRank)Rank;
+        ECardSuit TargetSuit = (ECardSuit)Suit;
+
+        // Cream cartea (ID -999 ca sa stim ca e cheat)
+        FMacaoCardData NewCard(TargetSuit, TargetRank, -999);
+
+        PS->AddCardToHand(NewCard);
+
+        UE_LOG(LogTemp, Warning, TEXT("CHEAT ACTIVATED: Generated Card %d of %d"), Rank, Suit);
+    }
+}
+bool AMacaoPlayerController::Server_Cheat_Give_Validate(int32 Rank, int32 Suit) { return true; }
+
+
+void AMacaoPlayerController::Cheat_Draw(int32 Count)
+{
+    Server_Cheat_Draw(Count);
+}
+
+void AMacaoPlayerController::Server_Cheat_Draw_Implementation(int32 Count)
+{
+    if (AMacaoMasterGameModeBase* GM = GetWorld()->GetAuthGameMode<AMacaoMasterGameModeBase>())
+    {
+        // Putem folosi logica existenta de Draw din GameMode, dar fortat de X ori
+        AMacaoPlayerState* PS = GetPlayerState<AMacaoPlayerState>();
+        if (!PS) return;
+
+        // Accesam pachetul direct (trebuie sa fie public sau sa avem functie)
+        // Daca DrawPile e protected in GameMode, e mai greu.
+        // Dar putem apela ProcessDrawCard de X ori (desi aia avanseaza tura).
+
+        // Varianta "Bruta" - generam carti random
+        for (int i = 0; i < Count; i++)
+        {
+            // Generam o carte random
+            int32 RRank = FMath::RandRange(2, 14);
+            int32 RSuit = FMath::RandRange(1, 4);
+
+            FMacaoCardData RandomCard((ECardSuit)RSuit, (ECardRank)RRank, -888);
+            PS->AddCardToHand(RandomCard);
+        }
+
+        UE_LOG(LogTemp, Warning, TEXT("CHEAT ACTIVATED: Drew %d random cards"), Count);
+    }
+}
+bool AMacaoPlayerController::Server_Cheat_Draw_Validate(int32 Count) { return true; }
+
+
+// -------------------------------------------------------------------
+// CHEAT SYSTEM
+// -------------------------------------------------------------------
 

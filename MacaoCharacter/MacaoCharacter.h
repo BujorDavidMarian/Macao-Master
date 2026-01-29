@@ -47,6 +47,13 @@ public:
 
 	bool IsCardVisuallyUp(int32 CardIndex);
 
+	UFUNCTION(NetMulticast, Reliable)
+	void Multicast_Die();
+
+	void ClearVisualHand();
+
+	void ResetAllCardsDown();
+
 protected:
 
 	UPROPERTY(EditAnywhere)
@@ -99,6 +106,6 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Macao Visuals | Fan Layout")
 	float RotationStep = 0.1f;
 
-	
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 };
