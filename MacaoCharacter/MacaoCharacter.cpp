@@ -5,7 +5,10 @@
 #include "MacaoMaster/MacaoDeckTheme/MacaoDeckTheme.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "MacaoMaster/MacaoPlayerState/MacaoPlayerState.h"
+#include "MacaoMaster/MacaoPlayerController/MacaoPlayerController.h"
 #include "MacaoMaster/MacaoCardActor/MacaoCardActor.h"
+#include "Kismet/GameplayStatics.h"           
+#include "MacaoMaster/MacaoTablePile/MacaoTablePile.h" 
 #include "Kismet/KismetMathLibrary.h"
 
 // Sets default values
@@ -25,7 +28,7 @@ AMacaoCharacter::AMacaoCharacter()
 	CurrentHeadPitch = 0.0f;
 
 	HandSpawnPoint = CreateDefaultSubobject<USceneComponent>(TEXT("HandSpawnPoint"));
-	HandSpawnPoint->SetupAttachment(GetCapsuleComponent());
+    HandSpawnPoint->SetupAttachment(GetMesh(), TEXT("CardsSocket"));
 
 
     InteractionComp = CreateDefaultSubobject<UWidgetInteractionComponent>(TEXT("InteractionComp"));
@@ -33,7 +36,7 @@ AMacaoCharacter::AMacaoCharacter()
 
     InteractionComp->InteractionDistance = 100.0f; 
     InteractionComp->InteractionSource = EWidgetInteractionSource::CenterScreen; 
-    InteractionComp->bShowDebug = true;
+    InteractionComp->bShowDebug = false;
 
     bUseControllerRotationYaw = false;
     bUseControllerRotationPitch = false;
@@ -47,12 +50,47 @@ void AMacaoCharacter::BeginPlay()
 	
 }
 
+void AMacaoCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AMacaoCharacter, LookAtLocation_Replicated);
+
+}
+
 // Called every frame
 void AMacaoCharacter::Tick(float DeltaTime)
 {
-	Super::Tick(DeltaTime);
+    Super::Tick(DeltaTime);
 
+    if (IsLocallyControlled())
+    {
+        FVector TraceStart = Camera->GetComponentLocation();
+        FVector TraceEnd = TraceStart + (Camera->GetForwardVector() * 1000.0f); 
+
+        FHitResult HitResult;
+        FCollisionQueryParams Params;
+        Params.AddIgnoredActor(this); 
+
+        FVector TargetLocation;
+
+        if (GetWorld()->LineTraceSingleByChannel(HitResult, TraceStart, TraceEnd, ECC_Visibility, Params))
+        {
+            TargetLocation = HitResult.ImpactPoint;
+        }
+        else
+        {
+            TargetLocation = TraceEnd;
+        }
+
+        Server_SetLookAtLocation(TargetLocation);
+    }
 }
+
+void AMacaoCharacter::Server_SetLookAtLocation_Implementation(FVector NewLocation)
+{
+    LookAtLocation_Replicated = NewLocation;
+}
+
 
 // Called to bind functionality to input
 void AMacaoCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -143,6 +181,7 @@ void AMacaoCharacter::UpdateVisualHand()
 
             if (CardActor)
             {
+
                 UTexture2D* TexToUse = nullptr;
                 if (IsLocallyControlled())
                 {
@@ -254,15 +293,66 @@ void AMacaoCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     Super::EndPlay(EndPlayReason);
 
-    for (AMacaoCardActor* Card : SpawnedCards)
+    if (EndPlayReason == EEndPlayReason::Destroyed || EndPlayReason == EEndPlayReason::LevelTransition)
     {
-        if (Card && IsValid(Card))
+        for (AMacaoCardActor* Card : SpawnedCards)
         {
-            Card->Destroy();
+            if (Card && IsValid(Card) && !Card->IsActorBeingDestroyed())
+            {
+                Card->Destroy();
+            }
         }
     }
     SpawnedCards.Empty();
 }
+
+void AMacaoCharacter::Multicast_PlayPlayCardAnimation_Implementation()
+{
+    if (PlayCardAnimation)
+    {
+        PlayAnimMontage(PlayCardAnimation);
+    }
+}
+
+void AMacaoCharacter::Multicast_PlayTakeCardAnimation_Implementation()
+{
+    if(TakeCardAnimation)
+    {
+        PlayAnimMontage(TakeCardAnimation);
+	}   
+}
+
+void AMacaoCharacter::HandleGrabNotify()
+{
+    AMacaoPlayerController* PC = Cast<AMacaoPlayerController>(GetController());
+    if (!PC || PC->LocalSelectedIndices.Num() == 0) return;
+
+    int32 LastSelectedIndex = PC->LocalSelectedIndices.Last();
+
+    for (int32 Index : PC->LocalSelectedIndices)
+    {
+        if (SpawnedCards.IsValidIndex(Index) && SpawnedCards[Index])
+        {
+                SpawnedCards[Index]->SetActorHiddenInGame(true);
+        }
+    }
+}
+
+void AMacaoCharacter::HandleReleaseNotify()
+{
+    TArray<AActor*> FoundPiles;
+    UGameplayStatics::GetAllActorsOfClass(GetWorld(), AMacaoTablePile::StaticClass(), FoundPiles);
+
+    if (FoundPiles.Num() > 0)
+    {
+        if (AMacaoPlayerController* PC = Cast<AMacaoPlayerController>(GetController()))
+        {
+            PC->LocalSelectedIndices.Empty();
+        }
+    }
+
+}
+
 
 void AMacaoCharacter::ResetAllCardsDown()
 {

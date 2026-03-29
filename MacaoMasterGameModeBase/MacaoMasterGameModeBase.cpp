@@ -18,10 +18,64 @@
 AMacaoMasterGameModeBase::AMacaoMasterGameModeBase()
 {
     bGameHasStarted = false;
+
+    bRoundInProgress = false;
+
+    bUseSeamlessTravel = true;
+}
+
+void AMacaoMasterGameModeBase::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
+{
+    Super::InitGame(MapName, Options, ErrorMessage);
+
+    bGameHasStarted = false;
+    bRoundInProgress = false;
+    NextSeatIndex = 0;
+
+    if (UGameInstance* GI = GetGameInstance())
+    {
+        if (FProperty* Property = GI->GetClass()->FindPropertyByName(FName("TargetPlayerCount")))
+        {
+            if (FIntProperty* IntProp = CastField<FIntProperty>(Property))
+            {
+                this->PlayersToWaitFor = IntProp->GetPropertyValue_InContainer(GI);
+
+                UE_LOG(LogTemp, Error, TEXT("DEBUG: InitGame - Am preluat din GI variabila TargetPlayerCount: %d"), PlayersToWaitFor);
+            }
+        }
+        else
+        {
+            UE_LOG(LogTemp, Warning, TEXT("DEBUG: InitGame - Nu am gasit proprietatea 'TargetPlayerCount' in GameInstance!"));
+        }
+    }
+}
+
+void AMacaoMasterGameModeBase::HandleSeamlessTravelPlayer(AController*& C)
+{
+    Super::HandleSeamlessTravelPlayer(C);
+
+    UE_LOG(LogTemp, Error, TEXT("!!! SEAMLESS TRAVEL PLAYER ARRIVED: %s !!!"), *C->GetName());
+
+    if (!bGameHasStarted && GameState)
+    {
+        int32 CurrentCount = GameState->PlayerArray.Num();
+        UE_LOG(LogTemp, Warning, TEXT("CHECK: %d / %d jucatori prezenti"), CurrentCount, PlayersToWaitFor);
+
+        if (CurrentCount >= PlayersToWaitFor && PlayersToWaitFor > 0)
+        {
+            UE_LOG(LogTemp, Error, TEXT("CONDITIE INDEPLINITA IN HANDLE TRAVEL! Pornim jocul."));
+            bGameHasStarted = true;
+            GetWorldTimerManager().SetTimer(TimerHandle_StartGame, this, &AMacaoMasterGameModeBase::StartGameDelayed, 1.0f, false);
+        }
+    }
 }
 
 void AMacaoMasterGameModeBase::BeginPlay()
 {
+    bGameHasStarted = false;
+
+    bRoundInProgress = false;
+
     Super::BeginPlay();
 
     InitializeDeck();
@@ -46,34 +100,29 @@ bool IsBannedStartCard(const FMacaoCardData& Card)
 void AMacaoMasterGameModeBase::PostLogin(APlayerController* NewPlayer)
 {
 
-    if (AMacaoPlayerState* PS = NewPlayer->GetPlayerState<AMacaoPlayerState>())
-    {
-        PS->SeatIndex = NextSeatIndex;
-
-        UE_LOG(LogTemp, Warning, TEXT("GameMode: Jucatorul %s a primit Seat_%d"), *PS->GetPlayerName(), PS->SeatIndex);
-
-        NextSeatIndex++;
-    }
+    UE_LOG(LogTemp, Error, TEXT("!!! POSTLOGIN START !!!"));
 
     Super::PostLogin(NewPlayer);
 
-    if (bGameHasStarted) return;
-
-    int32 CurrentPlayerCount = GetNumPlayers();
-    UE_LOG(LogTemp, Warning, TEXT("MacaoMaster: Total jucatori conectati: %d / %d"), CurrentPlayerCount, PlayersToWaitFor);
-
-    if (CurrentPlayerCount >= PlayersToWaitFor)
-    {
-        UE_LOG(LogTemp, Error, TEXT("Suntem toti! Incepem impartirea cartilor in 1 secunda!"));
-
-        bGameHasStarted = true;
-
-        GetWorldTimerManager().SetTimer(TimerHandle_StartGame, this, &AMacaoMasterGameModeBase::StartGameDelayed, 1.0f, false);
-    }
-
     if (AMacaoPlayerState* PS = NewPlayer->GetPlayerState<AMacaoPlayerState>())
     {
-        PS->OnPlayerFinishedHandDelegate.AddDynamic(this, &AMacaoMasterGameModeBase::OnPlayerFinishedCards);
+        PS->SeatIndex = NextSeatIndex;
+        NextSeatIndex++;
+        PS->OnPlayerFinishedHandDelegate.AddUniqueDynamic(this, &AMacaoMasterGameModeBase::OnPlayerFinishedCards);
+    }
+
+
+    int32 CountInArray = (GameState) ? GameState->PlayerArray.Num() : 0;
+    UE_LOG(LogTemp, Warning, TEXT("CHECK: bGameHasStarted=%s | Count=%d | Target=%d"),
+        bGameHasStarted ? TEXT("TRUE") : TEXT("FALSE"), CountInArray, PlayersToWaitFor);
+
+    if (bGameHasStarted) return;
+
+    if (CountInArray >= PlayersToWaitFor && PlayersToWaitFor > 0)
+    {
+        UE_LOG(LogTemp, Error, TEXT("CONDITIE OK! Pornim StartGameDelayed peste 1 secunda."));
+        bGameHasStarted = true;
+        GetWorldTimerManager().SetTimer(TimerHandle_StartGame, this, &AMacaoMasterGameModeBase::StartGameDelayed, 1.0f, false);
     }
 }
 
@@ -287,6 +336,8 @@ void AMacaoMasterGameModeBase::DealInitialCards()
             MyGameState->ActivePlayerState = MyGameState->PlayerArray[RandomIndex];
         }
     }
+
+    bRoundInProgress = true;
 }
 
 AActor* AMacaoMasterGameModeBase::ChoosePlayerStart_Implementation(AController* Player)
@@ -353,6 +404,8 @@ AActor* AMacaoMasterGameModeBase::ChoosePlayerStart_Implementation(AController* 
 
 void AMacaoMasterGameModeBase::AdvanceTurn()
 {
+    if (isTraveling) return;
+
     AMacaoGameState* MyGS = GetGameState<AMacaoGameState>();
     if (!MyGS) return;
 
@@ -390,6 +443,8 @@ void AMacaoMasterGameModeBase::AdvanceTurn()
 
 void AMacaoMasterGameModeBase::ProcessCardPlay(APlayerController* RequestingPlayer, const TArray<int32>& CardIndices)
 {
+    if (isTraveling) return;
+
     AMacaoGameState* MyGS = GetGameState<AMacaoGameState>();
     AMacaoPlayerState* MyPS = RequestingPlayer->GetPlayerState<AMacaoPlayerState>();
 
@@ -477,6 +532,11 @@ void AMacaoMasterGameModeBase::ProcessCardPlay(APlayerController* RequestingPlay
     // =================================================================
     if (bIsValidMove)
     {
+        if (AMacaoCharacter* MyChar = Cast<AMacaoCharacter>(RequestingPlayer->GetPawn()))
+        {
+            MyChar->Multicast_PlayPlayCardAnimation();
+        }
+
         bool bIsDuelActive = (MyGS->CurrentGameMode == EMacaoGameState::DuelMode);
 
         if (!bIsDuelActive)
@@ -571,6 +631,7 @@ void AMacaoMasterGameModeBase::ProcessDrawCard(APlayerController* RequestingPlay
 {
     AMacaoGameState* MyGS = GetGameState<AMacaoGameState>();
     AMacaoPlayerState* MyPS = RequestingPlayer->GetPlayerState<AMacaoPlayerState>();
+	AMacaoCharacter* MyChar = Cast<AMacaoCharacter>(RequestingPlayer->GetPawn());
     if (!MyGS || !MyPS || MyGS->ActivePlayerState != MyPS) return;
 
     if (MyGS->CurrentGameMode == EMacaoGameState::BlindFate)
@@ -662,8 +723,13 @@ void AMacaoMasterGameModeBase::ProcessDrawCard(APlayerController* RequestingPlay
 
     if (MyGS->CurrentAttackStack > 0) MyGS->CurrentAttackStack = 0;
 
-    if (AMacaoCharacter* Char = Cast<AMacaoCharacter>(RequestingPlayer->GetPawn())) Char->UpdateVisualHand();
+    if (MyChar)
+    {
+        MyChar->UpdateVisualHand();
 
+        MyChar->Multicast_PlayTakeCardAnimation();
+    }
+    
     MyGS->ForceUpdateUI();
     AdvanceTurn();
 }
@@ -710,6 +776,8 @@ void AMacaoMasterGameModeBase::CheckGameEndCondition()
     AMacaoGameState* MyGS = GetGameState<AMacaoGameState>();
     if (!MyGS) return;
 
+    if (!bRoundInProgress) return;
+
     int32 PlayersWithCards = 0;
     AMacaoPlayerState* LoserPS = nullptr;
 
@@ -726,9 +794,9 @@ void AMacaoMasterGameModeBase::CheckGameEndCondition()
 
     int32 TotalPlayers = MyGS->PlayerArray.Num();
 
-    if (TotalPlayers > 1 && PlayersWithCards <= 1)
+    if (TotalPlayers == 1 /* && PlayersWithCards <= 1*/)
     {
-        BP_OnGameOver(LoserPS);
+        BP_OnGameOver();
     }
 
     if (PlayersWithCards == 1 && LoserPS)
@@ -772,6 +840,8 @@ void AMacaoMasterGameModeBase::CheckGameEndCondition()
 
 void AMacaoMasterGameModeBase::RestartGame()
 {
+    bRoundInProgress = false;
+
     AMacaoGameState* MyGS = GetGameState<AMacaoGameState>();
     if (!MyGS) return;
 

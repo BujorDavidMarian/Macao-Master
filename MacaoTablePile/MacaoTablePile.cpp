@@ -110,3 +110,12 @@ void AMacaoTablePile::MultiCast_ClearTable_Implementation()
     ClearTable();
 }
 
+void AMacaoTablePile::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    if (AMacaoGameState* GS = Cast<AMacaoGameState>(UGameplayStatics::GetGameState(this)))
+    {
+        GS->OnTopCardChangedDelegate.RemoveDynamic(this, &AMacaoTablePile::UpdatePileVisuals);
+    }
+    Super::EndPlay(EndPlayReason);
+}
+

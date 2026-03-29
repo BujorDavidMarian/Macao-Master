@@ -91,6 +91,7 @@ protected:
     UFUNCTION(Server, Reliable, WithValidation)
     void Server_RequestDrawCard();
 
+
     int32 CurrentHoverIndex = 0;
 
     double LastNavigationTime = 0.0;

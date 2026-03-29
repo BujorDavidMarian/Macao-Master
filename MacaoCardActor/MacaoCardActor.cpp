@@ -30,6 +30,7 @@ void AMacaoCardActor::BeginPlay()
 	
 }
 
+
 void AMacaoCardActor::SetTargetFanLocation(FVector NewLoc)
 {
     BaseFanLocation = NewLoc;
@@ -53,11 +54,10 @@ void AMacaoCardActor::Tick(float DeltaTime)
     }
 
     FVector CurrentLoc = GetActorLocation();
-
     FVector NewLoc = FMath::VInterpTo(CurrentLoc, TargetLocation, DeltaTime, AnimationSpeed);
 
     SetActorLocation(NewLoc);
-
+  
 }
 
 void AMacaoCardActor::InitCard3D(FMacaoCardData NewData, UTexture2D* FrontTexture)

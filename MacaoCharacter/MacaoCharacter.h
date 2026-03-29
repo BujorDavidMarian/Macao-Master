@@ -8,6 +8,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Net/UnrealNetwork.h"
 #include "MacaoCharacter.generated.h"
 
 class UMacaoDeckTheme;
@@ -27,6 +28,11 @@ public:
 	// Sets default values for this character's properties
 	AMacaoCharacter();
 
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	UFUNCTION(BlueprintCallable, Category = "Animation")
+	FVector GetLookAtLocation() const { return LookAtLocation_Replicated; }
+
 protected:
 
 	virtual void BeginPlay() override;
@@ -34,7 +40,13 @@ protected:
 	virtual void Tick(float DeltaTime) override;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Interaction")
-	UWidgetInteractionComponent* InteractionComp;
+	UWidgetInteractionComponent* InteractionComp; 
+
+	UPROPERTY(Replicated)
+	FVector LookAtLocation_Replicated;
+
+	UFUNCTION(Server, Reliable)
+	void Server_SetLookAtLocation(FVector NewLocation);
 
 public:
 
@@ -56,7 +68,7 @@ public:
 
 protected:
 
-	UPROPERTY(EditAnywhere)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	class UCameraComponent* Camera;
 
 	void TurnCamera(float Input);
@@ -76,7 +88,7 @@ protected:
 
 public: 
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Card Position")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Card Position")
 	USceneComponent* HandSpawnPoint;
 
 	void UpdateVisualHand();
@@ -107,5 +119,28 @@ protected:
 	float RotationStep = 0.1f;
 
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+
+protected:
+
+	UPROPERTY(EditDefaultsOnly, Category = "Macao | Animation")
+	UAnimMontage* PlayCardAnimation;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Macao | Animation")
+	UAnimMontage* TakeCardAnimation;
+
+public:
+
+	UFUNCTION(BlueprintCallable)
+	void HandleGrabNotify();
+
+	UFUNCTION(BlueprintCallable)
+	void HandleReleaseNotify();
+
+	UFUNCTION(NetMulticast, Reliable)
+	void Multicast_PlayPlayCardAnimation();
+
+	UFUNCTION(NetMulticast, Reliable)
+	void Multicast_PlayTakeCardAnimation();
 
 };

@@ -25,6 +25,10 @@ public:
 
     virtual void PostLogin(APlayerController* NewPlayer) override;
 
+    virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
+
+    virtual void HandleSeamlessTravelPlayer(AController*& C) override;
+
     UFUNCTION(BlueprintCallable, Category = "Macao | GameFlow")
     void DealInitialCards();
 
@@ -37,7 +41,7 @@ public:
     void CheckGameEndCondition();
 
     UFUNCTION(BlueprintImplementableEvent, Category = "Macao Events")
-    void BP_OnGameOver(AMacaoPlayerState* WinnerPS);
+    void BP_OnGameOver();
 
 protected:
 
@@ -63,16 +67,16 @@ protected:
 
     void AdvanceTurn();
 
-    //void CheckGameEndCondition();
+    bool bRoundInProgress = false;
 
     void RestartGame();
 
     UFUNCTION()
     void OnPlayerFinishedCards(AMacaoPlayerState* WinnerPS);
 
-protected:
-
     UPROPERTY(EditDefaultsOnly, Category = "Macao Setup")
     TSubclassOf<AActor> MonitorBlueprintClass;
+
+    bool isTraveling = false;
 
 };

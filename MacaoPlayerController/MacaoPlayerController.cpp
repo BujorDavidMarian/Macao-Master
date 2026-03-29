@@ -339,13 +339,11 @@ bool AMacaoPlayerController::Server_RequestDrawCard_Validate() { return true; }
 
 void AMacaoPlayerController::Input_NavigateHand(const FInputActionValue& Value)
 {
-    // 1. Extragem directia (Aici exista Value!)
+
     float Direction = Value.Get<float>();
 
     AMacaoPlayerState* PS = GetPlayerState<AMacaoPlayerState>();
 
-    // --- LOGICA SPECTATOR (JUCATOR MORT) ---
-    // Aici folosim tastele A/D ca sa schimbam camera
     if (PS && PS->IsEliminated())
     {
         if (FMath::IsNearlyZero(Direction)) return;
@@ -353,20 +351,16 @@ void AMacaoPlayerController::Input_NavigateHand(const FInputActionValue& Value)
         static float LastSwitchTime = 0.0f;
         double CurrentTime = GetWorld()->GetTimeSeconds();
 
-        // Cooldown de 0.3s
         if (CurrentTime - LastSwitchTime > 0.3f)
         {
-            if (Direction > 0) Input_SpectateNext(); // Dreapta
-            else Input_SpectatePrev();               // Stanga
+            if (Direction > 0) Input_SpectateNext(); 
+            else Input_SpectatePrev();           
 
             LastSwitchTime = CurrentTime;
         }
-        return; // STOP: Nu executam navigarea mainii
+        return; 
     }
-    // ---------------------------------------
 
-
-    // --- LOGICA NORMALA (JUCATOR VIU) ---
     if (!IsMyTurn()) return;
 
     double CurrentTime = GetWorld()->GetTimeSeconds();
@@ -551,13 +545,12 @@ void AMacaoPlayerController::InitSpectatorCameras()
 {
     SpectatorCameras.Empty();
 
-    // DEBUG: Cautam manual sa vedem ce gasim
     TArray<AActor*> AllActors;
     UGameplayStatics::GetAllActorsOfClass(GetWorld(), AActor::StaticClass(), AllActors);
 
     for (AActor* Actor : AllActors)
     {
-        // Daca actorul are vreun tag, il afisam in consola
+
         if (Actor->Tags.Num() > 0)
         {
             FString TagList = "";
@@ -566,19 +559,15 @@ void AMacaoPlayerController::InitSpectatorCameras()
                 TagList += Tag.ToString() + " ";
             }
 
-            // Afisam numele actorului si ce tag-uri are
-            // Cauta acest log in Output Log cand mori!
             UE_LOG(LogTemp, Warning, TEXT("Actor Gasit: %s | Tags: %s"), *Actor->GetName(), *TagList);
         }
 
-        // Verificarea noastra oficiala
         if (Actor->ActorHasTag(FName("SpectatorCam")))
         {
             SpectatorCameras.Add(Actor);
         }
     }
 
-    // Sortarea ramane la fel
     SpectatorCameras.Sort([](const AActor& A, const AActor& B) {
         return A.GetName() < B.GetName();
         });
