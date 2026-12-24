@@ -9,6 +9,7 @@
 #include "Components/SphereComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Net/UnrealNetwork.h"
+#include "MacaoMaster/MacaoTypes/MacaoTypes.h"
 #include "MacaoCharacter.generated.h"
 
 class UMacaoDeckTheme;
@@ -53,11 +54,14 @@ public:
 	void ClickInteract_Pressed();
 	void ClickInteract_Released();
 
-	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
-
 	void PredictCardLift(int32 CardIndex, bool bLiftUp);
 
 	bool IsCardVisuallyUp(int32 CardIndex);
+
+	// Remembers the card actors that were just played, so the grab notify hides exactly those.
+	void SetCardsBeingPlayed(const TArray<int32>& CardIndices);
+
+	void ClearCardsBeingPlayed();
 
 	UFUNCTION(NetMulticast, Reliable)
 	void Multicast_Die();
@@ -70,21 +74,6 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	class UCameraComponent* Camera;
-
-	void TurnCamera(float Input);
-
-	void LookUp(float Input);
-
-protected:
-
-	float CurrentHeadYaw;
-	float CurrentHeadPitch;
-
-	float MaxYawDegrees = 60.0f;   
-	float MaxPitchDegrees = 60.0f; 
-	float MinPitchDegrees = -60.0f;
-
-	void UpdateCameraRotation();
 
 public: 
 
@@ -105,6 +94,12 @@ protected:
 
 	UPROPERTY()
 	TArray<AMacaoCardActor*> SpawnedCards;
+
+	// The hand that SpawnedCards was built from.
+	TArray<FMacaoCardData> SpawnedHand;
+
+	// Weak, because a hand update can destroy these actors before the grab notify fires.
+	TArray<TWeakObjectPtr<AMacaoCardActor>> CardsBeingPlayed;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Macao Visuals | Fan Layout")
 	float FanRadius = 400.0f;

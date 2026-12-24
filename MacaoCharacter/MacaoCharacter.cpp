@@ -14,28 +14,25 @@
 // Sets default values
 AMacaoCharacter::AMacaoCharacter()
 {
-	bReplicates = true;
+    bReplicates = true;
 
-	//Camera
+    //Camera
 
-	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("PLayer Camera"));
-	Camera->SetupAttachment(GetCapsuleComponent());
-	Camera->bUsePawnControlRotation = true;
+    Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("PLayer Camera"));
+    Camera->SetupAttachment(GetCapsuleComponent());
+    Camera->bUsePawnControlRotation = true;
 
-	GetMesh()->SetOwnerNoSee(false);
+    GetMesh()->SetOwnerNoSee(false);
 
-	CurrentHeadYaw = 0.0f;
-	CurrentHeadPitch = 0.0f;
-
-	HandSpawnPoint = CreateDefaultSubobject<USceneComponent>(TEXT("HandSpawnPoint"));
+    HandSpawnPoint = CreateDefaultSubobject<USceneComponent>(TEXT("HandSpawnPoint"));
     HandSpawnPoint->SetupAttachment(GetMesh(), TEXT("CardsSocket"));
 
 
     InteractionComp = CreateDefaultSubobject<UWidgetInteractionComponent>(TEXT("InteractionComp"));
-    InteractionComp->SetupAttachment(Camera); 
+    InteractionComp->SetupAttachment(Camera);
 
-    InteractionComp->InteractionDistance = 100.0f; 
-    InteractionComp->InteractionSource = EWidgetInteractionSource::CenterScreen; 
+    InteractionComp->InteractionDistance = 100.0f;
+    InteractionComp->InteractionSource = EWidgetInteractionSource::CenterScreen;
     InteractionComp->bShowDebug = false;
 
     bUseControllerRotationYaw = false;
@@ -46,8 +43,8 @@ AMacaoCharacter::AMacaoCharacter()
 // Called when the game starts or when spawned
 void AMacaoCharacter::BeginPlay()
 {
-	Super::BeginPlay();
-	
+    Super::BeginPlay();
+
 }
 
 void AMacaoCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -65,11 +62,18 @@ void AMacaoCharacter::Tick(float DeltaTime)
     if (IsLocallyControlled())
     {
         FVector TraceStart = Camera->GetComponentLocation();
-        FVector TraceEnd = TraceStart + (Camera->GetForwardVector() * 1000.0f); 
+        // The control rotation is what the player actually sees. The camera component only copies it later in the frame.
+        FVector TraceEnd = TraceStart + (GetControlRotation().Vector() * 1000.0f);
 
         FHitResult HitResult;
         FCollisionQueryParams Params;
-        Params.AddIgnoredActor(this); 
+        Params.AddIgnoredActor(this);
+
+        // Our own cards are right in front of the camera, so hitting one would bend the head towards it.
+        for (AMacaoCardActor* Card : SpawnedCards)
+        {
+            if (Card) Params.AddIgnoredActor(Card);
+        }
 
         FVector TargetLocation;
 
@@ -92,16 +96,6 @@ void AMacaoCharacter::Server_SetLookAtLocation_Implementation(FVector NewLocatio
 }
 
 
-// Called to bind functionality to input
-void AMacaoCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
-{
-	Super::SetupPlayerInputComponent(PlayerInputComponent);
-
-	PlayerInputComponent->BindAxis("TurnCamera", this, &AMacaoCharacter::TurnCamera);
-	PlayerInputComponent->BindAxis("LookUp", this, &AMacaoCharacter::LookUp);
-
-}
-
 void AMacaoCharacter::ClickInteract_Pressed()
 {
     InteractionComp->PressPointerKey(EKeys::LeftMouseButton);
@@ -112,31 +106,6 @@ void AMacaoCharacter::ClickInteract_Released()
     InteractionComp->ReleasePointerKey(EKeys::LeftMouseButton);
 }
 
-void AMacaoCharacter::TurnCamera(float Input)
-{
-    CurrentHeadYaw += Input;
-
-    CurrentHeadYaw = FMath::Clamp(CurrentHeadYaw, -MaxYawDegrees, MaxYawDegrees);
-
-    UpdateCameraRotation();
-}
-
-void AMacaoCharacter::LookUp(float Input)
-{
-    CurrentHeadPitch += -Input;
-
-    CurrentHeadPitch = FMath::Clamp(CurrentHeadPitch, MinPitchDegrees, MaxPitchDegrees);
-
-    UpdateCameraRotation();
-}
-
-void AMacaoCharacter::UpdateCameraRotation()
-{
-    FRotator NewRotation = FRotator(CurrentHeadPitch, CurrentHeadYaw, 0.0f);
-
-    Camera->SetRelativeRotation(NewRotation);
-}
-
 void AMacaoCharacter::UpdateVisualHand()
 {
     AMacaoPlayerState* MyPS = GetPlayerState<AMacaoPlayerState>();
@@ -145,7 +114,8 @@ void AMacaoCharacter::UpdateVisualHand()
 
     int32 NumCards = MyPS->Hand.Num();
 
-    bool bNeedFullRespawn = (SpawnedCards.Num() != NumCards);
+    // Compare the cards too: playing one and drawing one can arrive as a single update with the same count.
+    bool bNeedFullRespawn = (SpawnedCards.Num() != NumCards) || (SpawnedHand != MyPS->Hand);
 
     if (bNeedFullRespawn)
     {
@@ -154,21 +124,27 @@ void AMacaoCharacter::UpdateVisualHand()
             if (Card) Card->Destroy();
         }
         SpawnedCards.Empty();
-    }
+        SpawnedHand = MyPS->Hand;
 
-    FVector HandOrigin = HandSpawnPoint->GetComponentLocation();
-    FRotator HandRotation = HandSpawnPoint->GetComponentRotation();
+        // The old indices point into the old hand. OnRep_SelectedIndices can't be relied on to clear them:
+        // if select and play reach the server between two net updates, the client never sees a change.
+        if (IsLocallyControlled())
+        {
+            if (AMacaoPlayerController* PC = Cast<AMacaoPlayerController>(GetController()))
+            {
+                PC->LocalSelectedIndices = MyPS->SelectedIndices;
+            }
+        }
+    }
 
     for (int32 i = 0; i < NumCards; i++)
     {
 
         float CenterIndex = (float)i - ((float)(NumCards - 1) / 2.0f);
 
-        FRotator TargetRot = HandRotation;
-        TargetRot.Roll += CenterIndex * RotationStep;
-
-        FVector TargetPos = HandOrigin;
-        TargetPos += HandSpawnPoint->GetForwardVector() * (i * DepthStep);
+        // Relative to HandSpawnPoint. The hand moves with the animation, so a world position would go stale.
+        const FRotator FanRotation(0.0f, 0.0f, CenterIndex * RotationStep);
+        const FVector FanOffset(i * DepthStep, 0.0f, 0.0f);
 
         AMacaoCardActor* CardActor = nullptr;
 
@@ -177,7 +153,11 @@ void AMacaoCharacter::UpdateVisualHand()
             FActorSpawnParameters SpawnParams;
             SpawnParams.Owner = this;
 
-            CardActor = GetWorld()->SpawnActor<AMacaoCardActor>(CardActorClass, TargetPos, TargetRot, SpawnParams);
+            const FQuat HandQuat = HandSpawnPoint->GetComponentQuat();
+            const FVector SpawnLocation = HandSpawnPoint->GetComponentLocation() + HandQuat.RotateVector(FanOffset);
+            const FRotator SpawnRotation = (HandQuat * FanRotation.Quaternion()).Rotator();
+
+            CardActor = GetWorld()->SpawnActor<AMacaoCardActor>(CardActorClass, SpawnLocation, SpawnRotation, SpawnParams);
 
             if (CardActor)
             {
@@ -205,13 +185,12 @@ void AMacaoCharacter::UpdateVisualHand()
             if (SpawnedCards.IsValidIndex(i))
             {
                 CardActor = SpawnedCards[i];
-                if (CardActor) CardActor->SetActorRotation(TargetRot);
             }
         }
 
         if (CardActor)
         {
-            CardActor->SetTargetFanLocation(TargetPos);
+            CardActor->SetFanTarget(FanOffset, FanRotation);
 
             bool bSelected = MyPS->IsCardSelected(i);
             CardActor->SetSelectedState(bSelected);
@@ -256,7 +235,7 @@ bool AMacaoCharacter::IsCardVisuallyUp(int32 CardIndex)
             return Card->IsSelected();
         }
     }
-    return false; 
+    return false;
 }
 
 void AMacaoCharacter::Multicast_Die_Implementation()
@@ -316,41 +295,48 @@ void AMacaoCharacter::Multicast_PlayPlayCardAnimation_Implementation()
 
 void AMacaoCharacter::Multicast_PlayTakeCardAnimation_Implementation()
 {
-    if(TakeCardAnimation)
+    if (TakeCardAnimation)
     {
         PlayAnimMontage(TakeCardAnimation);
-	}   
+    }
 }
 
 void AMacaoCharacter::HandleGrabNotify()
 {
-    AMacaoPlayerController* PC = Cast<AMacaoPlayerController>(GetController());
-    if (!PC || PC->LocalSelectedIndices.Num() == 0) return;
-
-    int32 LastSelectedIndex = PC->LocalSelectedIndices.Last();
-
-    for (int32 Index : PC->LocalSelectedIndices)
+    // If the hand was already rebuilt, the played actors are gone and there is nothing to hide.
+    for (const TWeakObjectPtr<AMacaoCardActor>& Card : CardsBeingPlayed)
     {
-        if (SpawnedCards.IsValidIndex(Index) && SpawnedCards[Index])
+        if (Card.IsValid())
         {
-                SpawnedCards[Index]->SetActorHiddenInGame(true);
+            Card->SetActorHiddenInGame(true);
         }
     }
+
+    ClearCardsBeingPlayed();
 }
 
 void AMacaoCharacter::HandleReleaseNotify()
 {
-    TArray<AActor*> FoundPiles;
-    UGameplayStatics::GetAllActorsOfClass(GetWorld(), AMacaoTablePile::StaticClass(), FoundPiles);
+    // LocalSelectedIndices is left alone: the player may already have selected their next card.
+    ClearCardsBeingPlayed();
+}
 
-    if (FoundPiles.Num() > 0)
+void AMacaoCharacter::SetCardsBeingPlayed(const TArray<int32>& CardIndices)
+{
+    CardsBeingPlayed.Reset();
+
+    for (int32 Index : CardIndices)
     {
-        if (AMacaoPlayerController* PC = Cast<AMacaoPlayerController>(GetController()))
+        if (SpawnedCards.IsValidIndex(Index) && SpawnedCards[Index])
         {
-            PC->LocalSelectedIndices.Empty();
+            CardsBeingPlayed.Add(SpawnedCards[Index]);
         }
     }
+}
 
+void AMacaoCharacter::ClearCardsBeingPlayed()
+{
+    CardsBeingPlayed.Reset();
 }
 
 

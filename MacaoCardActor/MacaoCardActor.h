@@ -42,7 +42,12 @@ protected:
 
 	bool bIsSelectedTarget = false;
 
-	FVector BaseFanLocation;
+	// Place in the fan, relative to the hand the card is attached to. Offset is in world units.
+	FVector FanOffset = FVector::ZeroVector;
+	FRotator FanRotation = FRotator::ZeroRotator;
+
+	// False for cards that aren't in a hand, such as the table pile.
+	bool bHasFanTarget = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Card Animation")
 	float SelectionLiftHeight = 8.0f;
@@ -56,6 +61,6 @@ public:
 
 	void SetSelectedState(bool bIsSelected);
 
-	void SetTargetFanLocation(FVector NewLoc);
+	void SetFanTarget(const FVector& NewOffset, const FRotator& NewRotation);
 
 };

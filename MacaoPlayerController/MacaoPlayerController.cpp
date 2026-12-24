@@ -138,6 +138,15 @@ void AMacaoPlayerController::Client_NotifyTurnStart_Implementation()
 
 void AMacaoPlayerController::Client_PunishInvalidMove_Implementation()
 {
+    // The move was rejected and the server cleared the selection, so match it before any early return.
+    LocalSelectedIndices.Empty();
+
+    if (AMacaoCharacter* MyChar = Cast<AMacaoCharacter>(GetPawn()))
+    {
+        MyChar->ClearCardsBeingPlayed();
+        MyChar->ResetAllCardsDown();
+    }
+
     if (bIsChoosingSuit || bIsRotatingToDealer || bIsLookingAtError) return;
 
     TArray<AActor*> FoundMonitors;
@@ -324,6 +333,14 @@ void AMacaoPlayerController::Input_DrawCard()
 {
     if (!IsMyTurn()) return;
 
+    // The server clears the selection on a draw. After a quick select and draw that never replicates, so clear it here too.
+    LocalSelectedIndices.Empty();
+
+    if (AMacaoCharacter* MyChar = Cast<AMacaoCharacter>(GetPawn()))
+    {
+        MyChar->ResetAllCardsDown();
+    }
+
     Server_RequestDrawCard();
 }
 
@@ -452,6 +469,12 @@ void AMacaoPlayerController::Input_PlayCard()
 
     if (LocalSelectedIndices.Num() > 0)
     {
+        // Must come before the RPC, which runs immediately on a listen server host.
+        if (AMacaoCharacter* MyChar = Cast<AMacaoCharacter>(GetPawn()))
+        {
+            MyChar->SetCardsBeingPlayed(LocalSelectedIndices);
+        }
+
         Server_RequestPlayCards(LocalSelectedIndices);
     }
     else

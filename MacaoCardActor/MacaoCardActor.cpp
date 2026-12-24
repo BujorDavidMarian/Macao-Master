@@ -24,16 +24,17 @@ AMacaoCardActor::AMacaoCardActor()
 // Called when the game starts or when spawned
 void AMacaoCardActor::BeginPlay()
 {
-	Super::BeginPlay();
-
-    BaseFanLocation = GetActorLocation();
-	
+    Super::BeginPlay();
 }
 
 
-void AMacaoCardActor::SetTargetFanLocation(FVector NewLoc)
+void AMacaoCardActor::SetFanTarget(const FVector& NewOffset, const FRotator& NewRotation)
 {
-    BaseFanLocation = NewLoc;
+    FanOffset = NewOffset;
+    FanRotation = NewRotation;
+    bHasFanTarget = true;
+
+    SetActorRelativeRotation(FanRotation);
 }
 
 void AMacaoCardActor::SetSelectedState(bool bIsSelected)
@@ -46,18 +47,26 @@ void AMacaoCardActor::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
 
-    FVector TargetLocation = BaseFanLocation;
+    const USceneComponent* HandParent = RootComponent->GetAttachParent();
+    if (!bHasFanTarget || !HandParent) return;
+
+    FVector TargetLocation = FanOffset;
 
     if (bIsSelectedTarget)
     {
-        TargetLocation += GetActorUpVector() * SelectionLiftHeight;
+        TargetLocation += FanRotation.RotateVector(FVector::UpVector) * SelectionLiftHeight;
     }
 
-    FVector CurrentLoc = GetActorLocation();
-    FVector NewLoc = FMath::VInterpTo(CurrentLoc, TargetLocation, DeltaTime, AnimationSpeed);
+    // Relative locations are multiplied by the parent's scale, so divide it out to keep world units.
+    const FVector ParentScale = HandParent->GetComponentScale();
+    if (!ParentScale.IsNearlyZero())
+    {
+        TargetLocation /= ParentScale.GetAbsMax();
+    }
 
-    SetActorLocation(NewLoc);
-  
+    // Move relative to the hand, so the card keeps following it while the character animates.
+    const FVector CurrentLoc = RootComponent->GetRelativeLocation();
+    SetActorRelativeLocation(FMath::VInterpTo(CurrentLoc, TargetLocation, DeltaTime, AnimationSpeed));
 }
 
 void AMacaoCardActor::InitCard3D(FMacaoCardData NewData, UTexture2D* FrontTexture)

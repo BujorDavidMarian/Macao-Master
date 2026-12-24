@@ -619,6 +619,10 @@ void AMacaoMasterGameModeBase::ProcessCardPlay(APlayerController* RequestingPlay
     {
         UE_LOG(LogTemp, Warning, TEXT("Mutare Invalida!"));
 
+        // The client drops its selection on a rejected move, so the server has to drop it too.
+        MyPS->SelectedIndices.Empty();
+        MyPS->OnRep_SelectedIndices();
+
         if (AMacaoPlayerController* MacaoPC = Cast<AMacaoPlayerController>(RequestingPlayer))
         {
             MacaoPC->Client_PunishInvalidMove();
@@ -633,6 +637,10 @@ void AMacaoMasterGameModeBase::ProcessDrawCard(APlayerController* RequestingPlay
     AMacaoPlayerState* MyPS = RequestingPlayer->GetPlayerState<AMacaoPlayerState>();
 	AMacaoCharacter* MyChar = Cast<AMacaoCharacter>(RequestingPlayer->GetPawn());
     if (!MyGS || !MyPS || MyGS->ActivePlayerState != MyPS) return;
+
+    // Drawing drops any selection, so it can't carry over into the player's next turn.
+    MyPS->SelectedIndices.Empty();
+    MyPS->OnRep_SelectedIndices();
 
     if (MyGS->CurrentGameMode == EMacaoGameState::BlindFate)
     {
