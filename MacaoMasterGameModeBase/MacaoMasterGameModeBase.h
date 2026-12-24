@@ -40,6 +40,15 @@ public:
 
     void CheckGameEndCondition();
 
+    // Blows up the player's collar, then moves them to the spectator cameras. The body stays at the table.
+    void EliminatePlayer(AMacaoPlayerState* EliminatedPS);
+
+    // Takes all remaining lives from one player and nobody else, then starts a new round.
+    void KillPlayer(AMacaoPlayerState* VictimPS);
+
+    // Shared, so two reasons to restart never deal two rounds.
+    FTimerHandle RoundRestartHandle;
+
     UFUNCTION(BlueprintImplementableEvent, Category = "Macao Events")
     void BP_OnGameOver();
 

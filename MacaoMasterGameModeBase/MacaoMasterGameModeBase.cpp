@@ -820,29 +820,72 @@ void AMacaoMasterGameModeBase::CheckGameEndCondition()
         {
             UE_LOG(LogTemp, Error, TEXT("Jucator ELIMINAT DEFINITIV!"));
 
-            if (APlayerController* LoserPC = Cast<APlayerController>(LoserPS->GetOwner()))
-            {
-                if (AMacaoCharacter* LoserChar = Cast<AMacaoCharacter>(LoserPC->GetPawn()))
-                {
-                    LoserChar->ClearVisualHand();
-                    LoserChar->Destroy(); 
-                }
-
-                LoserPC->StartSpectatingOnly();
-
-                if (AMacaoPlayerController* MacaoPC = Cast<AMacaoPlayerController>(LoserPC))
-                {
-                    MacaoPC->Client_StartSpectating(); 
-                }
-            }
+            EliminatePlayer(LoserPS);
         }
 
-        FTimerHandle RestartHandle;
-        GetWorldTimerManager().SetTimer(RestartHandle, this, &AMacaoMasterGameModeBase::RestartGame, 5.0f, false);
+        // An execution needs longer than a lost round: struggle, explosion, and a moment to look at the result.
+        const float RestartDelay = LoserPS->IsEliminated() ? 8.0f : 5.0f;
+        GetWorldTimerManager().SetTimer(RoundRestartHandle, this, &AMacaoMasterGameModeBase::RestartGame, RestartDelay, false);
     }
     else if (PlayersWithCards == 0)
     {
         RestartGame();
+    }
+}
+
+void AMacaoMasterGameModeBase::EliminatePlayer(AMacaoPlayerState* EliminatedPS)
+{
+    APlayerController* PC = EliminatedPS ? Cast<APlayerController>(EliminatedPS->GetOwner()) : nullptr;
+    if (!PC) return;
+
+    float SpectateDelay = 0.0f;
+
+    if (AMacaoCharacter* Char = Cast<AMacaoCharacter>(PC->GetPawn()))
+    {
+        if (Char->IsDying()) return;
+
+        Char->BeginDeath();
+
+        // The victim keeps looking at their own character until the body has settled.
+        SpectateDelay = Char->GetDeathDuration();
+    }
+
+    TWeakObjectPtr<APlayerController> WeakPC = PC;
+    FTimerDelegate StartSpectating = FTimerDelegate::CreateWeakLambda(this, [WeakPC]()
+        {
+            if (!WeakPC.IsValid()) return;
+
+            WeakPC->StartSpectatingOnly();
+
+            if (AMacaoPlayerController* MacaoPC = Cast<AMacaoPlayerController>(WeakPC.Get()))
+            {
+                MacaoPC->Client_StartSpectating();
+            }
+        });
+
+    if (SpectateDelay > 0.0f)
+    {
+        FTimerHandle SpectateHandle;
+        GetWorldTimerManager().SetTimer(SpectateHandle, StartSpectating, SpectateDelay, false);
+    }
+    else
+    {
+        StartSpectating.Execute();
+    }
+}
+
+void AMacaoMasterGameModeBase::KillPlayer(AMacaoPlayerState* VictimPS)
+{
+    if (!VictimPS || VictimPS->IsEliminated()) return;
+
+    while (!VictimPS->IsEliminated()) VictimPS->DeductLife();
+    EliminatePlayer(VictimPS);
+
+    if (bRoundInProgress)
+    {
+        // The round is over without a loser, so nobody else pays for it.
+        bRoundInProgress = false;
+        GetWorldTimerManager().SetTimer(RoundRestartHandle, this, &AMacaoMasterGameModeBase::RestartGame, 8.0f, false);
     }
 }
 

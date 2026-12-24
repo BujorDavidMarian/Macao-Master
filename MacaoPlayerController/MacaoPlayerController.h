@@ -9,6 +9,10 @@
 
 
 class UInputAction;
+class UMaterialInstanceDynamic;
+class UMaterialInterface;
+class USoundBase;
+class UUserWidget;
 
 UCLASS()
 class MACAOMASTER_API AMacaoPlayerController : public APlayerController
@@ -16,6 +20,8 @@ class MACAOMASTER_API AMacaoPlayerController : public APlayerController
     GENERATED_BODY()
 
 public:
+    AMacaoPlayerController();
+
     virtual void SetupInputComponent() override; 
 
     UFUNCTION(Server, Reliable, WithValidation)
@@ -166,6 +172,29 @@ protected:
 
     void InitSpectatorCameras();
 
+    double LastSpectatorSwitchTime = -1.0;
+
+    // Shown instead of the game HUD while spectating.
+    UPROPERTY(EditDefaultsOnly, Category = "Spectator")
+    TSubclassOf<UUserWidget> SpectatorHUDClass;
+
+    // Post process material for the spectator cameras. The scalar parameter "SwitchTime" starts its burst of static.
+    UPROPERTY(EditDefaultsOnly, Category = "Spectator")
+    TObjectPtr<UMaterialInterface> SpectatorFilter;
+
+    UPROPERTY(EditDefaultsOnly, Category = "Spectator")
+    TObjectPtr<USoundBase> SpectatorSwitchSound;
+
+    UPROPERTY()
+    TObjectPtr<UUserWidget> SpectatorHUD;
+
+    UPROPERTY()
+    TObjectPtr<UMaterialInstanceDynamic> SpectatorFilterInstance;
+
+    void ApplySpectatorFilter();
+    void ShowSpectatorHUD();
+    void SwitchSpectatorCamera(int32 Step);
+
 public:
 
     UFUNCTION(Client, Reliable)
@@ -180,6 +209,10 @@ public:
     // Comanda: "lose" -> Scade o viata instant
     UFUNCTION(Exec)
     void Cheat_Lose();
+
+    // Command: Cheat_Die -> kills only you, right away, with the full collar sequence
+    UFUNCTION(Exec)
+    void Cheat_Die();
 
     // Comanda: "give <Rank> <Suit>" -> Iti da o carte anume (ex: 7 de Inima)
     // Rank: 2-14 (11=Valet, 12=Dama, 13=Popa, 14=As)
@@ -196,6 +229,9 @@ protected:
 
     UFUNCTION(Server, Reliable, WithValidation)
     void Server_Cheat_Lose();
+
+    UFUNCTION(Server, Reliable, WithValidation)
+    void Server_Cheat_Die();
 
     UFUNCTION(Server, Reliable, WithValidation)
     void Server_Cheat_Give(int32 Rank, int32 Suit);

@@ -12,6 +12,23 @@
 #include "GameFramework/Character.h"
 #include "MacaoMaster/MacaoCharacter/MacaoCharacter.h" 
 #include "MacaoMaster/MacaoPlayerState/MacaoPlayerState.h"
+#include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
+#include "Camera/CameraComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Sound/SoundBase.h"
+#include "UObject/ConstructorHelpers.h"
+
+AMacaoPlayerController::AMacaoPlayerController()
+{
+    static ConstructorHelpers::FClassFinder<UUserWidget> DefaultSpectatorHUD(TEXT("/Game/GameStuff/Widgets/Spectator/WBP_SpectatorHUD"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> DefaultSpectatorFilter(TEXT("/Game/GameStuff/Assets/SpectatorCam/M_SpectatorCCTV.M_SpectatorCCTV"));
+    static ConstructorHelpers::FObjectFinder<USoundBase> DefaultSwitchSound(TEXT("/Game/GameStuff/Assets/SpectatorCam/S_Spectator_CamSwitch.S_Spectator_CamSwitch"));
+
+    SpectatorHUDClass = DefaultSpectatorHUD.Class;
+    SpectatorFilter = DefaultSpectatorFilter.Object;
+    SpectatorSwitchSound = DefaultSwitchSound.Object;
+}
 
 void AMacaoPlayerController::BeginPlay()
 {
@@ -365,15 +382,14 @@ void AMacaoPlayerController::Input_NavigateHand(const FInputActionValue& Value)
     {
         if (FMath::IsNearlyZero(Direction)) return;
 
-        static float LastSwitchTime = 0.0f;
         double CurrentTime = GetWorld()->GetTimeSeconds();
 
-        if (CurrentTime - LastSwitchTime > 0.3f)
+        if (CurrentTime - LastSpectatorSwitchTime > 0.3)
         {
             if (Direction > 0) Input_SpectateNext(); 
             else Input_SpectatePrev();           
 
-            LastSwitchTime = CurrentTime;
+            LastSpectatorSwitchTime = CurrentTime;
         }
         return; 
     }
@@ -608,11 +624,16 @@ void AMacaoPlayerController::InitSpectatorCameras()
 void AMacaoPlayerController::Client_StartSpectating_Implementation()
 {
     InitSpectatorCameras();
+    ApplySpectatorFilter();
+    ShowSpectatorHUD();
 
     SetIgnoreLookInput(true);
     bShowMouseCursor = false;
     FInputModeGameOnly InputMode;
     SetInputMode(InputMode);
+
+    // Cut straight from the death camera. The timer below repeats it, because losing the pawn can reset the view.
+    if (SpectatorCameras.Num() > 0) SetViewTarget(SpectatorCameras[0]);
 
     FTimerHandle TimerHandle_ForceCam;
     GetWorld()->GetTimerManager().SetTimer(TimerHandle_ForceCam, [this]()
@@ -630,28 +651,56 @@ void AMacaoPlayerController::Client_StartSpectating_Implementation()
 
 void AMacaoPlayerController::Input_SpectateNext()
 {
-    if (SpectatorCameras.Num() == 0) return;
-
-    CurrentSpectatorIndex++;
-    if (CurrentSpectatorIndex >= SpectatorCameras.Num())
-    {
-        CurrentSpectatorIndex = 0;
-    }
-
-    SetViewTargetWithBlend(SpectatorCameras[CurrentSpectatorIndex], 0.0f, VTBlend_Linear, 0.0f);
+    SwitchSpectatorCamera(1);
 }
 
 void AMacaoPlayerController::Input_SpectatePrev()
 {
-    if (SpectatorCameras.Num() == 0) return;
+    SwitchSpectatorCamera(-1);
+}
 
-    CurrentSpectatorIndex--;
-    if (CurrentSpectatorIndex < 0)
+void AMacaoPlayerController::SwitchSpectatorCamera(int32 Step)
+{
+    const int32 Count = SpectatorCameras.Num();
+    if (Count < 2) return;
+
+    CurrentSpectatorIndex = (CurrentSpectatorIndex + Step + Count) % Count;
+    SetViewTargetWithBlend(SpectatorCameras[CurrentSpectatorIndex], 0.0f, VTBlend_Linear, 0.0f);
+
+    if (SpectatorFilterInstance) SpectatorFilterInstance->SetScalarParameterValue(TEXT("SwitchTime"), GetWorld()->GetTimeSeconds());
+    if (SpectatorSwitchSound) UGameplayStatics::PlaySound2D(this, SpectatorSwitchSound);
+}
+
+void AMacaoPlayerController::ApplySpectatorFilter()
+{
+    if (!SpectatorFilter || SpectatorFilterInstance) return;
+
+    SpectatorFilterInstance = UMaterialInstanceDynamic::Create(SpectatorFilter, this);
+
+    // These are this machine's own copies of the cameras, so nobody who is still playing sees the filter.
+    for (AActor* Actor : SpectatorCameras)
     {
-        CurrentSpectatorIndex = SpectatorCameras.Num() - 1;
+        if (UCameraComponent* Camera = Actor->FindComponentByClass<UCameraComponent>())
+        {
+            Camera->PostProcessSettings.AddBlendable(SpectatorFilterInstance, 1.0f);
+        }
+    }
+}
+
+void AMacaoPlayerController::ShowSpectatorHUD()
+{
+    if (!SpectatorHUDClass || SpectatorHUD) return;
+
+    // The card hints and lives are for people who are still playing.
+    TArray<UUserWidget*> Widgets;
+    UWidgetBlueprintLibrary::GetAllWidgetsOfClass(this, Widgets, UUserWidget::StaticClass(), true);
+    for (UUserWidget* Widget : Widgets)
+    {
+        if (Widget->GetOwningPlayer() == this) Widget->SetVisibility(ESlateVisibility::Collapsed);
     }
 
-    SetViewTargetWithBlend(SpectatorCameras[CurrentSpectatorIndex], 0.0f, VTBlend_Linear, 0.0f);
+    SpectatorHUD = CreateWidget<UUserWidget>(this, SpectatorHUDClass);
+    if (SpectatorHUD) SpectatorHUD->AddToViewport();
 }
 
 // -------------------------------------------------------------------
@@ -689,12 +738,28 @@ void AMacaoPlayerController::Server_Cheat_Lose_Implementation()
         // Fortam si verificarea de Game Over (optional, ca sa testezi eliminarea)
         if (AMacaoMasterGameModeBase* GM = GetWorld()->GetAuthGameMode<AMacaoMasterGameModeBase>())
         {
+            if (PS->IsEliminated()) GM->EliminatePlayer(PS);
+
             // Daca vrei sa testezi eliminarea completa, poti decomenta linia de mai jos:
             GM->CheckGameEndCondition(); 
         }
     }
 }
 bool AMacaoPlayerController::Server_Cheat_Lose_Validate() { return true; }
+
+void AMacaoPlayerController::Cheat_Die()
+{
+    Server_Cheat_Die();
+}
+
+void AMacaoPlayerController::Server_Cheat_Die_Implementation()
+{
+#if !UE_BUILD_SHIPPING
+    AMacaoMasterGameModeBase* GM = GetWorld()->GetAuthGameMode<AMacaoMasterGameModeBase>();
+    if (GM) GM->KillPlayer(GetPlayerState<AMacaoPlayerState>());
+#endif
+}
+bool AMacaoPlayerController::Server_Cheat_Die_Validate() { return true; }
 
 
 void AMacaoPlayerController::Cheat_Give(int32 Rank, int32 Suit)

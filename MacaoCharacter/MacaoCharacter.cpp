@@ -2,6 +2,8 @@
 
 
 #include "MacaoMaster/MacaoCharacter/MacaoCharacter.h"
+#include "MacaoMaster/MacaoBombCollar/MacaoCollarBlast.h"
+#include "Camera/CameraActor.h"
 #include "MacaoMaster/MacaoDeckTheme/MacaoDeckTheme.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "MacaoMaster/MacaoPlayerState/MacaoPlayerState.h"
@@ -10,6 +12,7 @@
 #include "Kismet/GameplayStatics.h"           
 #include "MacaoMaster/MacaoTablePile/MacaoTablePile.h" 
 #include "Kismet/KismetMathLibrary.h"
+#include "GameFramework/GameStateBase.h"
 
 // Sets default values
 AMacaoCharacter::AMacaoCharacter()
@@ -28,6 +31,9 @@ AMacaoCharacter::AMacaoCharacter()
     HandSpawnPoint->SetupAttachment(GetMesh(), TEXT("CardsSocket"));
 
 
+    BombCollar = CreateDefaultSubobject<UMacaoBombCollarComponent>(TEXT("BombCollar"));
+    BombCollar->SetupAttachment(GetMesh());
+
     InteractionComp = CreateDefaultSubobject<UWidgetInteractionComponent>(TEXT("InteractionComp"));
     InteractionComp->SetupAttachment(Camera);
 
@@ -45,12 +51,19 @@ void AMacaoCharacter::BeginPlay()
 {
     Super::BeginPlay();
 
+    CameraRestLocation = Camera->GetRelativeLocation();
+
+    BombCollar->FitToMesh(GetMesh());
+
+    // The death can arrive together with the character, for example when somebody joins late.
+    OnRep_Death();
 }
 
 void AMacaoCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AMacaoCharacter, LookAtLocation_Replicated);
+    DOREPLIFETIME(AMacaoCharacter, Death);
 
 }
 
@@ -58,6 +71,22 @@ void AMacaoCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 void AMacaoCharacter::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
+
+    // Checked here because the player state and the pawn can replicate in any order.
+    if (const AMacaoPlayerState* MyPS = GetPlayerState<AMacaoPlayerState>())
+    {
+        BombCollar->SetLives(MyPS->CurrentLives);
+    }
+
+    if (IsDying())
+    {
+        // Shake the dying player's own view while they fight the collar.
+        const FVector Shake = BombCollar->HasExploded() ? FVector::ZeroVector : FMath::VRand() * 0.9f;
+        Camera->SetRelativeLocation(CameraRestLocation + Shake);
+
+        if (!bDeathCameraShown && IsLocallyControlled() && BombCollar->IsDeathCameraDue()) ShowDeathCamera();
+        return;
+    }
 
     if (IsLocallyControlled())
     {
@@ -108,6 +137,8 @@ void AMacaoCharacter::ClickInteract_Released()
 
 void AMacaoCharacter::UpdateVisualHand()
 {
+    if (IsDying()) return;
+
     AMacaoPlayerState* MyPS = GetPlayerState<AMacaoPlayerState>();
 
     if (!MyPS || !DeckTheme || !CardActorClass || !HandSpawnPoint) return;
@@ -238,22 +269,74 @@ bool AMacaoCharacter::IsCardVisuallyUp(int32 CardIndex)
     return false;
 }
 
-void AMacaoCharacter::Multicast_Die_Implementation()
+void AMacaoCharacter::BeginDeath()
 {
-    GetCharacterMovement()->DisableMovement();
-    GetCharacterMovement()->StopMovementImmediately();
+    if (!HasAuthority() || IsDying()) return;
 
+    const AGameStateBase* GS = GetWorld()->GetGameState();
+
+    Death.Style = FMath::RandBool() ? EMacaoDeathStyle::LeanBack : EMacaoDeathStyle::FallOnTable;
+    Death.Seed = FMath::Rand();
+    Death.ServerStartTime = GS ? GS->GetServerWorldTimeSeconds() : 0.0;
+
+    // The corpse stays at the table for the rest of the match, for every player.
+    bAlwaysRelevant = true;
+
+    OnRep_Death();
+    ForceNetUpdate();
+}
+
+void AMacaoCharacter::OnRep_Death()
+{
+    // Before BeginPlay the collar isn't on the neck yet. BeginPlay calls this again.
+    if (!IsDying() || bDeathShown || !HasActorBegunPlay()) return;
+    bDeathShown = true;
+
+    GetCharacterMovement()->StopMovementImmediately();
+    GetCharacterMovement()->DisableMovement();
     GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
-    if (GetMesh())
-    {
-        GetMesh()->SetCollisionProfileName(TEXT("Ragdoll"));
-        GetMesh()->SetSimulatePhysics(true);
+    ClearVisualHand();
 
-        GetMesh()->AddImpulse(GetActorForwardVector() * -500.0f, NAME_None, true);
+    const AGameStateBase* GS = GetWorld()->GetGameState();
+    const float Elapsed = GS ? (float)(GS->GetServerWorldTimeSeconds() - Death.ServerStartTime) : 0.f;
+
+    BombCollar->PlayDeath(Death.Style, Death.Seed, Elapsed);
+}
+
+void AMacaoCharacter::ShowDeathCamera()
+{
+    bDeathCameraShown = true;
+
+    APlayerController* PC = Cast<APlayerController>(GetController());
+    if (!PC) return;
+
+    // In front of the character, over the table. Use the other side when something is in the way.
+    const FVector Target = BombCollar->GetComponentLocation() - FVector(0.f, 0.f, 8.f);
+    FVector Best = Target;
+    for (const float Side : { 1.f, -1.f })
+    {
+        const FVector Wanted = Target + GetActorForwardVector() * 150.f + GetActorRightVector() * 70.f * Side + FVector(0.f, 0.f, 63.f);
+
+        FHitResult Hit;
+        FCollisionQueryParams Params(SCENE_QUERY_STAT(MacaoDeathCamera), true, this);
+        const bool bBlocked = AMacaoCollarBlast::TraceScenery(GetWorld(), Hit, Target, Wanted, Params);
+        const FVector Reached = bBlocked ? FMath::Lerp(Target, Hit.Location, 0.9f) : Wanted;
+
+        if (FVector::DistSquared(Target, Reached) > FVector::DistSquared(Target, Best)) Best = Reached;
+        if (!bBlocked) break;
     }
 
-    DetachFromControllerPendingDestroy();
+    // Only exists on this player's machine.
+    FActorSpawnParameters SpawnParams;
+    SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    if (ACameraActor* DeathCamera = GetWorld()->SpawnActor<ACameraActor>(Best, (Target - Best).Rotation(), SpawnParams))
+    {
+        DeathCamera->GetCameraComponent()->SetFieldOfView(70.f);
+        DeathCamera->GetCameraComponent()->SetConstraintAspectRatio(false);
+        DeathCamera->SetLifeSpan(20.f);
+        PC->SetViewTarget(DeathCamera);
+    }
 }
 
 void AMacaoCharacter::ClearVisualHand()
@@ -287,7 +370,7 @@ void AMacaoCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void AMacaoCharacter::Multicast_PlayPlayCardAnimation_Implementation()
 {
-    if (PlayCardAnimation)
+    if (PlayCardAnimation && !IsDying())
     {
         PlayAnimMontage(PlayCardAnimation);
     }
@@ -295,7 +378,7 @@ void AMacaoCharacter::Multicast_PlayPlayCardAnimation_Implementation()
 
 void AMacaoCharacter::Multicast_PlayTakeCardAnimation_Implementation()
 {
-    if (TakeCardAnimation)
+    if (TakeCardAnimation && !IsDying())
     {
         PlayAnimMontage(TakeCardAnimation);
     }

@@ -157,6 +157,9 @@ void AMacaoPlayerState::DeductLife()
         if (CurrentLives < 0) CurrentLives = 0;
 
         OnRep_Lives(); 
+
+        // Player states only replicate about once per second; the collar lights must react at once.
+        ForceNetUpdate();
     }
 }
 
